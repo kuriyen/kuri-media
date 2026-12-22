@@ -15,8 +15,25 @@ carries no codec of its own.
 
 kuri-media is part of [Kuriyen](https://github.com/kuriyen).
 
-> **Status:** nothing is here yet. Each part will have its service in
-> `server/` and its Flutter package in `app/`.
+> **Status:** the rules of calls are here. What carries picture and sound is
+> not yet.
+
+## What is here
+
+| | |
+|---|---|
+| [`crates/kuri-media-calls`](crates/kuri-media-calls) | The rules of calls: who rings whom, who answers, who is in a call and what each device in it shows. It carries no picture and no sound, and passes on unread what two devices must tell each other to reach one another. Any host can have it: one says who may be in a call with whom, and what a call may be about. |
+
+A call is only in memory. A device in one says every quarter of a minute that
+it is still there, and is taken out when it has not for three; so a phone that
+lost its network does not keep a call open. A call is over once nobody else is
+in it or being rung, but for one that was started to stay, as a meeting is.
+
+## Build and test
+
+```sh
+cargo test --workspace
+```
 
 ## License
 
