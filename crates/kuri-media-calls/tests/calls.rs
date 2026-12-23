@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use kuri_media_calls::api::*;
 use kuri_media_calls::{
-    Asked, Calls, Code, Dot, Fault, GONE_AFTER, Host, Limits, MAX_TOLD, Past, RING,
+    Asked, CallId, Calls, Code, Dot, Fault, GONE_AFTER, Host, Limits, MAX_TOLD, Past, RING, SeatId,
 };
 
 #[derive(Default)]
@@ -17,6 +17,8 @@ struct Home {
     /// Who has part in `family`.
     family: Vec<&'static str>,
     past: Mutex<Vec<Past>>,
+    /// The devices that are in a call no longer.
+    out: Mutex<Vec<String>>,
 }
 
 impl Host for Home {
@@ -40,6 +42,11 @@ impl Host for Home {
 
     fn welcome<'a>(&'a self, about: &'a str, dot: &'a Dot) -> Asked<'a, bool> {
         Box::pin(async move { Ok(about == "family" && self.family.contains(&dot.as_str())) })
+    }
+
+    fn out(&self, call: &CallId, dot: &Dot, seat: &SeatId) {
+        let out = format!("{call} {dot} {seat}");
+        self.out.lock().unwrap().push(out);
     }
 
     fn over(&self, past: Past) {
@@ -626,4 +633,49 @@ fn what_is_asked_and_told_reads_as_it_is_written() {
         r#"{"event":"told","call":"c","by":"ana","seat":"s","to":"t","what":"x","cursor":"a.1"}"#
     );
     assert_eq!(serde_json::from_str::<Event>(&text).unwrap(), told);
+}
+
+#[tokio::test]
+async fn the_host_is_told_of_every_device_that_is_out() {
+    let h = here();
+    let out = || {
+        let mut out = std::mem::take(&mut *h.home.out.lock().unwrap());
+        out.sort();
+        out
+    };
+    let sits = |who: &str, seat: &str| {
+        let (call, seat) = ("m".parse().unwrap(), seat.parse().unwrap());
+        h.calls.sits(&call, &dot(who), &seat)
+    };
+    h.meet("ana").await.unwrap();
+    for (who, seat) in [("bo", "bo"), ("bo", "laptop"), ("cy", "cy"), ("di", "di")] {
+        h.join(who, "m", seat).await.unwrap();
+    }
+    assert!(out().is_empty());
+    let mut there = h.calls.dots();
+    there.sort();
+    assert_eq!(there, dots(&["ana", "bo", "cy", "di"]));
+    // One leaves, one is taken out, one may be in no call any more.
+    h.leave("bo", "m", "laptop");
+    assert_eq!(out(), ["m bo laptop"]);
+    assert!(sits("bo", "bo") && !sits("bo", "laptop") && !sits("cy", "bo"));
+    h.remove("ana", "m", "cy").unwrap();
+    assert_eq!(out(), ["m cy cy"]);
+    h.calls.forget(&[dot("di")]);
+    assert_eq!(out(), ["m di di"]);
+    // One is not heard of, which nobody has to ask about.
+    h.pass(GONE_AFTER / 2);
+    h.stay("ana", "m", Shows::default()).unwrap();
+    h.pass(GONE_AFTER / 2);
+    h.calls.settle();
+    assert_eq!(out(), ["m bo bo"]);
+    // It comes back, and then it is over for all.
+    h.join("bo", "m", "bo").await.unwrap();
+    assert!(sits("bo", "bo"));
+    let call = "m".parse().unwrap();
+    h.calls.end(&dot("ana"), &End { call }).unwrap();
+    assert_eq!(out(), ["m ana ana", "m bo bo"]);
+    assert!(h.calls.dots().is_empty() && !sits("bo", "bo"));
+    h.calls.settle();
+    assert!(out().is_empty());
 }

@@ -4,7 +4,7 @@ use std::future::Future;
 use std::pin::Pin;
 
 use crate::calls::Past;
-use crate::id::Dot;
+use crate::id::{CallId, Dot, SeatId};
 
 /// The host could not answer. The text is for its own log.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -33,6 +33,14 @@ pub trait Host: Send + Sync {
     /// Asked also of who starts one, so nobody starts one about what they
     /// have no part in.
     fn welcome<'a>(&'a self, about: &'a str, dot: &'a Dot) -> Asked<'a, bool>;
+
+    /// A device is in the call no longer: it left, was taken out, was silent
+    /// for too long, or the call is over. What the host has for picture and
+    /// sound is to send it nothing more, and to take nothing from it.
+    ///
+    /// Told once each time, after it is so; by then the device may have come
+    /// back, which [`Calls::sits`](crate::Calls::sits) says.
+    fn out(&self, _call: &CallId, _dot: &Dot, _seat: &SeatId) {}
 
     /// A call is over: what the host may keep of it. Told once for each.
     fn over(&self, _past: Past) {}

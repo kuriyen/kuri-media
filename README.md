@@ -26,7 +26,8 @@ kuri-media is part of [Kuriyen](https://github.com/kuriyen).
 
 A call is only in memory. A device in one says every quarter of a minute that
 it is still there, and is taken out when it has not for three; so a phone that
-lost its network does not keep a call open. A call is over once nobody else is
+lost its network does not keep a call open. The host is told of every device
+that is in it no longer, however it went. A call is over once nobody else is
 in it or being rung, but for one that was started to stay, as a meeting is.
 
 ## Build and test

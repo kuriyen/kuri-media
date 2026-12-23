@@ -378,6 +378,18 @@ impl Call {
 }
 
 impl Now {
+    /// Every device that is in a call.
+    fn seats(&self) -> HashSet<(CallId, Dot, SeatId)> {
+        let mut seats = HashSet::new();
+        for (id, call) in &self.calls {
+            for party in &call.parties {
+                let of = |s: &Seat| (id.clone(), party.dot.clone(), s.id.clone());
+                seats.extend(party.seats.iter().map(of));
+            }
+        }
+        seats
+    }
+
     /// Notes that a call changed.
     fn touch(&mut self, id: &CallId) {
         self.change += 1;
@@ -443,6 +455,7 @@ impl Calls {
         let mut now = self.lock();
         let before = now.change;
         let mut past = Vec::new();
+        let sat = now.seats();
         let ids: Vec<CallId> = now.calls.keys().cloned().collect();
         for id in &ids {
             let call = now.calls.get_mut(id).expect("it is there");
@@ -472,9 +485,13 @@ impl Calls {
             }
         }
         let change = now.change;
+        let sit = now.seats();
         drop(now);
         if change != before {
             self.changed.send_replace(change);
+        }
+        for (call, dot, seat) in sat.difference(&sit) {
+            self.host.out(call, dot, seat);
         }
         for past in past {
             self.host.over(past);
@@ -485,6 +502,23 @@ impl Calls {
     /// Lets the time that has passed do what it does.
     pub fn settle(&self) {
         self.with(|_, _| ());
+    }
+
+    /// Everyone who is in a call or being rung, each once: whom the host may
+    /// have to [`forget`](Calls::forget).
+    pub fn dots(&self) -> Vec<Dot> {
+        self.with(|now, _| {
+            let there: HashSet<Dot> = now.calls.values().flat_map(Call::there).collect();
+            there.into_iter().collect()
+        })
+    }
+
+    /// Whether this device of `dot` is in the call now.
+    pub fn sits(&self, call: &CallId, dot: &Dot, seat: &SeatId) -> bool {
+        self.with(|now, _| {
+            let party = now.calls.get_mut(call).and_then(|c| c.party(dot));
+            party.is_some_and(|p| p.seats.iter().any(|s| s.id == *seat))
+        })
     }
 
     // ---- who may be with whom ----
