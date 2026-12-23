@@ -679,3 +679,50 @@ async fn the_host_is_told_of_every_device_that_is_out() {
     h.calls.settle();
     assert!(out().is_empty());
 }
+
+#[tokio::test]
+async fn what_waits_for_a_silent_device_is_nobody_elses() {
+    let h = here();
+    h.start("ana", &["bo", "cy"]).await.unwrap();
+    for who in ["bo", "cy"] {
+        h.join(who, "c", who).await.unwrap();
+    }
+    let quiet = GONE_AFTER - Duration::from_secs(1);
+    h.pass(quiet / 2);
+    for who in ["ana", "cy"] {
+        h.stay(who, "c", Shows::default()).unwrap();
+    }
+    h.pass(quiet / 2);
+    h.tell("ana", "bo", "for bo").unwrap();
+    h.pass(Duration::from_secs(2));
+    // Bo's phone was silent for too long, and Cy sits down under its id.
+    h.join("cy", "c", "bo").await.unwrap();
+    let heard = h.calls.updates(&dot("cy"), None).events;
+    let told = |e: &&Event| matches!(e, Event::Told { .. });
+    assert_eq!(heard.iter().filter(told).count(), 0);
+}
+
+#[tokio::test]
+async fn there_is_an_end_to_whom_one_call_rings() {
+    let h = here();
+    h.meet("ana").await.unwrap();
+    let most = Limits::default().known;
+    for n in 1..most {
+        let one = format!("d{n}");
+        h.ring("ana", "m", &[&one]).await.unwrap();
+        h.remove("ana", "m", &one).unwrap();
+    }
+    assert_eq!(code(h.ring("ana", "m", &["more"]).await), Code::TooMany);
+    assert_eq!(code(h.join("bo", "m", "bo").await), Code::TooMany);
+    // Whoever had part in it may be rung again.
+    h.ring("ana", "m", &["d1"]).await.unwrap();
+}
+
+#[tokio::test]
+async fn who_is_kept_from_whom_is_not_said() {
+    let h = here();
+    *h.home.kept.lock().unwrap() = vec![("bo", "cy")];
+    let why = h.start("ana", &["bo", "cy"]).await.unwrap_err();
+    assert_eq!(why.code, Code::Unreachable);
+    assert!(!why.detail.contains("bo") && !why.detail.contains("cy"));
+}

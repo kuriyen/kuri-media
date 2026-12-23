@@ -42,6 +42,10 @@ pub const SEATS: usize = 3;
 pub struct Limits {
     /// The most dots in a call or being rung into it.
     pub dots: usize,
+    /// The most dots that ever have part in one call, with those who left,
+    /// did not answer or were taken out: who keeps a call and takes out
+    /// whom they rang rings no more than these.
+    pub known: usize,
     /// The most calls that go on of those one dot started.
     pub started: usize,
 }
@@ -51,6 +55,7 @@ impl Default for Limits {
     fn default() -> Limits {
         Limits {
             dots: 4,
+            known: 32,
             started: 4,
         }
     }
@@ -226,6 +231,7 @@ impl Call {
         let mut changed = false;
         // When the last of what ended it happened.
         let mut last = 0;
+        let mut silent: Vec<SeatId> = Vec::new();
         for party in &mut self.parties {
             match party.state {
                 State::Ringing if party.until <= now => {
@@ -234,10 +240,9 @@ impl Call {
                     changed = true;
                 }
                 State::In => {
-                    let before = party.seats.len();
                     let seen = party.seats.iter().map(|s| s.seen).max().unwrap_or(now);
-                    party.seats.retain(|s| s.seen + ms(GONE_AFTER) > now);
-                    changed |= party.seats.len() != before;
+                    let gone = |s: &mut Seat| s.seen + ms(GONE_AFTER) <= now;
+                    silent.extend(party.seats.extract_if(.., gone).map(|s| s.id));
                     if party.seats.is_empty() {
                         party.left(seen);
                         last = last.max(seen + ms(GONE_AFTER));
@@ -246,7 +251,24 @@ impl Call {
                 _ => {}
             }
         }
+        changed |= !silent.is_empty();
+        self.untell(&silent);
         changed | self.over(last.min(now))
+    }
+
+    /// Forgets what was told to these devices, which are out, and by them:
+    /// another may sit down under the same id.
+    fn untell(&mut self, seats: &[SeatId]) {
+        let of = |t: &Told| seats.contains(&t.to) || seats.contains(&t.seat);
+        self.told.retain(|t| !of(t));
+    }
+
+    /// Whether there is room for these to have part in it, besides those who
+    /// have or had.
+    fn knows(&self, new: &[Dot], most: usize) -> bool {
+        let known = |dot: &&Dot| self.parties.iter().any(|p| p.dot == **dot);
+        let new = new.iter().filter(|dot| !known(dot)).count();
+        self.parties.len() + new <= most
     }
 
     /// Ends it at `at` if nobody is left to go on with. Answers whether it
@@ -527,9 +549,10 @@ impl Calls {
         match self.host.apart(there, new).await? {
             None => Ok(()),
             Some((a, b)) if a == b => refuse(Code::Unreachable, &format!("{a} cannot be reached")),
-            Some((a, b)) => refuse(
+            Some(_) => refuse(
                 Code::Unreachable,
-                &format!("{a} and {b} may not be in one call"),
+                // Not who: the asker may not know that they are kept apart.
+                "two of these may not be in one call",
             ),
         }
     }
@@ -650,9 +673,15 @@ impl Calls {
             }
             let rung = self.with(|now, time| -> Result<_, Fault> {
                 let call = now.on(me, id)?;
+                if !call.is_in(me) {
+                    return refuse(Code::NotAllowed, "the asker is not in the call");
+                }
                 // Someone came meanwhile, of whom the host was not asked.
                 if call.comers != comers {
                     return Ok(None);
+                }
+                if !call.knows(&new, self.limits.known) {
+                    return refuse(Code::TooMany, "too many have had part in the call");
                 }
                 for dot in &new {
                     call.ring(dot, time);
@@ -711,6 +740,9 @@ impl Calls {
                 if call.comers != comers {
                     return Ok(None);
                 }
+                if !call.knows(std::slice::from_ref(me), self.limits.known) {
+                    return refuse(Code::TooMany, "too many have had part in the call");
+                }
                 call.sit(me, &ask.seat, time)?;
                 now.touch(id);
                 Ok(Some(now.calls[id].view(id)))
@@ -746,7 +778,7 @@ impl Calls {
                 if party.seats.is_empty() {
                     party.left(time);
                 }
-                call.told.retain(|t| t.to != ask.seat && t.seat != ask.seat);
+                call.untell(std::slice::from_ref(&ask.seat));
                 call.over(time);
                 now.touch(id);
             }
@@ -1004,8 +1036,7 @@ fn take_out(now: &mut Now, id: &CallId, dot: &Dot, time: u64) {
     }
     party.out = true;
     party.change = change;
-    call.told
-        .retain(|t| !seats.contains(&t.to) && !seats.contains(&t.seat));
+    call.untell(&seats);
     call.over(time);
     now.touch(id);
 }

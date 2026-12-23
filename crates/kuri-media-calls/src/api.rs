@@ -5,7 +5,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::id::{CallId, Dot, SeatId};
 
-/// Starts a call, with the asker in it. Sent again, it is the same call.
+/// Starts a call, with the asker in it. Sent again while it goes on, or
+/// within a minute after, it is the same call; later it would be another, that
+/// rings anew.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Start {
